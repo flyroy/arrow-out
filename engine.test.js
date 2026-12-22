@@ -14,3 +14,7 @@ test('boards are dense, grow, and use several shapes',()=>{for(const b of boards
  assert(boards[99].arrows.length>boards[0].arrows.length*5);assert(new Set(boards.map(b=>b.shape)).size>=6);});
 test('later levels start with a smaller share of free arrows',()=>{const share=n=>{const b=E.generate(n);return b.arrows.filter((_,i)=>E.canExit(b,i,new Set())).length/b.arrows.length};
  const avg=r=>r.reduce((s,n)=>s+share(n),0)/r.length;assert(avg([150,151,152,153,154])<avg([1,2,3,4,5]));});
+const bends=a=>a.cells.slice(2).filter((c,k)=>(c[0]-a.cells[k+1][0])!==(a.cells[k+1][0]-a.cells[k][0])).length;
+test('hard levels are mostly winding arrows, few straight ones',()=>{for(const n of [90,200,403,700]){const b=E.generate(n);
+ const straight=b.arrows.filter(a=>!bends(a)).length/b.arrows.length,avg=b.arrows.reduce((s,a)=>s+bends(a),0)/b.arrows.length;
+ assert(straight<0.12,n+' straight '+straight.toFixed(2));assert(avg>=3,n+' bends '+avg.toFixed(1));}});

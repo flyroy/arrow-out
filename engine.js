@@ -16,7 +16,7 @@ const SHAPES={
 const NAMES=Object.keys(SHAPES);
 function settings(level){
  const w=Math.min(36,Math.floor(5+2.7*Math.sqrt(level)));
- return{w,h:Math.round(w*1.2),maxLen:Math.min(14,4+Math.floor(Math.sqrt(level)*0.7)),
+ return{w,h:Math.round(w*1.2),maxLen:Math.min(12,5+Math.floor(Math.sqrt(level)*0.45)),
   shape:level<4?'square':NAMES[(level-4)%NAMES.length]};
 }
 function ray(b,a){const out=[];let[x,y]=a.cells[a.cells.length-1];const[dx,dy]=a.dir;
@@ -27,6 +27,25 @@ function build(level,salt){
  const b={level,w,h,shape:s.shape,mask,arrows:[]};
  const own=new Int32Array(w*h).fill(-1);
  const free=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&mask[y][x]&&own[y*w+x]<0;
+ /* body grows backwards from the head: it hugs walls and other arrows, and turns rather than runs straight */
+ function grow(c,len){
+  const block=new Set();
+  for(let x=c.x+c.d[0],y=c.y+c.d[1];x>=0&&y>=0&&x<w&&y<h;x+=c.d[0],y+=c.d[1])block.add(y*w+x);
+  const path=[[c.x,c.y],[c.x-c.d[0],c.y-c.d[1]]],used=new Set(path.map(([x,y])=>y*w+x));
+  const open=(x,y)=>free(x,y)&&!used.has(y*w+x)&&!block.has(y*w+x);
+  let dir=[-c.d[0],-c.d[1]],bends=0,run=1;
+  while(path.length<len){const[x,y]=path[path.length-1];
+   let next,low=Infinity;
+   for(const d of DIRS){const nx=x+d[0],ny=y+d[1];if(!open(nx,ny))continue;
+    const straight=d[0]===dir[0]&&d[1]===dir[1];
+    const room=DIRS.filter(([ex,ey])=>open(nx+ex,ny+ey)).length;
+    const cost=room*0.8+(straight?run*1.0:0)+r()*2.6;
+    if(cost<low){low=cost;next=d}}
+   if(!next)break;
+   if(next[0]===dir[0]&&next[1]===dir[1])run++;else{bends++;run=1}
+   dir=next;path.push([x+dir[0],y+dir[1]]);used.add((y+dir[1])*w+x+dir[0])}
+  return{path,bends};
+ }
  for(;;){
   const cand=[];
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){if(!free(x,y))continue;
@@ -36,21 +55,17 @@ function build(level,salt){
     if(ok)cand.push({x,y,d,score:depth+r()*4})}}
   if(!cand.length)break;
   cand.sort((p,q)=>q.score-p.score);
-  const c=cand[Math.floor(r()*r()*Math.min(cand.length,12))];
-  const block=new Set();
-  for(let x=c.x+c.d[0],y=c.y+c.d[1];x>=0&&y>=0&&x<w&&y<h;x+=c.d[0],y+=c.d[1])block.add(y*w+x);
-  const path=[[c.x,c.y],[c.x-c.d[0],c.y-c.d[1]]],used=new Set(path.map(([x,y])=>y*w+x));
-  const len=2+Math.floor(r()*(s.maxLen-1));
-  let dir=[-c.d[0],-c.d[1]];
-  while(path.length<len){const[x,y]=path[path.length-1];
-   const opts=DIRS.filter(([dx,dy])=>free(x+dx,y+dy)&&!used.has((y+dy)*w+x+dx)&&!block.has((y+dy)*w+x+dx));
-   if(!opts.length)break;
-   const straight=opts.find(o=>o[0]===dir[0]&&o[1]===dir[1]);
-   dir=straight&&r()<0.45?straight:opts[Math.floor(r()*opts.length)];
-   path.push([x+dir[0],y+dir[1]]);used.add((y+dir[1])*w+x+dir[0])}
-  const id=b.arrows.length;path.reverse();
+  /* grow several possible arrows and keep the most winding one */
+  let pick;
+  for(let t=0;t<14;t++){
+   const c=cand[Math.floor(r()*r()*Math.min(cand.length,40))];
+   const g=grow(c,4+Math.floor(r()*(s.maxLen-3)));
+   const score=(g.bends?0:-12)+g.bends*1.2+g.path.length*0.2+c.score*0.45;
+   if(!pick||score>pick.score)pick={c,path:g.path,score};
+  }
+  const id=b.arrows.length,path=pick.path.reverse();
   path.forEach(([x,y])=>own[y*w+x]=id);
-  b.arrows.push({cells:path,dir:c.d});
+  b.arrows.push({cells:path,dir:pick.c.d});
  }
  /* stretch tails into leftover cells without breaking the ordering rule */
  const rays=b.arrows.map(a=>new Set(ray(b,a).map(([x,y])=>y*w+x)));
@@ -75,7 +90,7 @@ function owners(b){if(!b._own){const m=new Map();b.arrows.forEach((a,i)=>a.cells
 function blocker(b,i,gone){const m=owners(b);
  for(const[x,y]of ray(b,b.arrows[i])){const o=m.get(y*b.w+x);if(o!==undefined&&!gone.has(o))return o}return -1}
 function canExit(b,i,gone){return blocker(b,i,gone)<0}
-const VERSION=2; /* bump when boards change, so half-cleared saves are not misapplied */
+const VERSION=3; /* bump when boards change, so half-cleared saves are not misapplied */
 const api={VERSION,generate,settings,canExit,blocker,ray};
 if(typeof module!=='undefined')module.exports=api;else root.Engine=api;
 })(this);
