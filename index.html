@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Arrow Out">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Arrow Out</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{--bg:#f7f3ec;--ink:#2b2d42;--soft:#8d8a84;--btn:#fff;--accent:#e2673b;--bad:#d62839;--hint:#e8a200}
+:root[data-theme=dark]{--bg:#0d1020;--ink:#eef0ff;--soft:#8a90b5;--btn:#1b2040;--accent:#3ee6c4;--bad:#ff4d6d;--hint:#ffe14d}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:ui-rounded,-apple-system,system-ui,sans-serif}
+body{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header,footer{display:flex;align-items:center;justify-content:space-between;padding:10px 16px}
+button{font:inherit;font-size:16px;font-weight:600;color:var(--ink);background:var(--btn);border:0;border-radius:24px;min-width:48px;height:48px;padding:0 18px;box-shadow:0 1px 4px #0002}
+h1{font-size:24px;text-align:center}
+#hearts{font-size:24px;color:var(--bad);text-align:center;letter-spacing:8px}
+main{flex:1;position:relative;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#offline{font-size:12px;color:var(--soft);text-align:center;height:16px}
+#over{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:16px;background:color-mix(in srgb,var(--bg) 88%,transparent)}
+#over button{background:var(--accent);color:var(--bg);padding:0 32px}
+</style>
+</head>
+<body>
+<header><button id="theme" aria-label="Color scheme">Auto</button><h1 id="title">Level 1</h1><button id="reset" aria-label="Reset level">Reset</button></header>
+<div id="hearts"></div>
+<main><canvas id="c"></canvas><div id="over"><h1 id="msg"></h1><button id="go"></button></div></main>
+<footer><button id="fit">Fit</button><div id="offline"></div><button id="hint">Hint</button></footer>
+<script src="engine.js"></script>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d'),over=$('over');
+const store={get(){try{return JSON.parse(localStorage.getItem('arrowout'))||{}}catch(e){return{}}},set(v){try{localStorage.setItem('arrowout',JSON.stringify(v))}catch(e){}}};
+const saved=store.get();
+let level=saved.level||1,theme=saved.theme||'auto',board,gone,hearts,hint=-1,anims=new Map(),view={s:1,x:0,y:0},W=0,H=0,cell=20;
+const dark=matchMedia('(prefers-color-scheme: dark)');
+function save(){store.set({level,theme,gone:[...gone],hearts})}
+function applyTheme(){document.documentElement.dataset.theme=theme==='auto'?(dark.matches?'dark':'light'):theme;
+ $('theme').textContent={auto:'Auto',light:'Light',dark:'Dark'}[theme];draw()}
+$('theme').onclick=()=>{theme={auto:'light',light:'dark',dark:'auto'}[theme];applyTheme();save()};
+dark.addEventListener('change',applyTheme);
+function load(restore){
+ board=Engine.generate(level);
+ gone=new Set(restore&&saved.gone||[]);hearts=restore&&saved.hearts!==undefined?saved.hearts:3;
+ hint=-1;anims.clear();over.style.display='none';$('title').textContent='Level '+level;
+ fit();status();save();
+}
+function status(){
+ $('hearts').textContent='\u2665'.repeat(hearts)+'\u2661'.repeat(3-hearts);
+ if(!hearts)show('Out of hearts','Try again');
+ else if(gone.size===board.arrows.length)show('Cleared!','Next level');
+}
+function show(msg,label){$('msg').textContent=msg;$('go').textContent=label;over.style.display='flex'}
+$('go').onclick=()=>{if(hearts)level++;load()};
+$('reset').onclick=()=>load();
+function fit(){
+ const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;
+ const margin=24; /* keeps the board clear of the screen edges */
+ cell=Math.min((W-2*margin)/board.w,(H-2*margin)/board.h);
+ view={s:1,x:(W-cell*board.w)/2,y:(H-cell*board.h)/2};draw();
+}
+$('fit').onclick=fit;addEventListener('resize',()=>board&&fit());
+$('hint').onclick=()=>{
+ const free=board.arrows.map((_,i)=>i).filter(i=>!gone.has(i)&&Engine.canExit(board,i,gone));
+ if(!free.length)return;
+ hint=free[(free.indexOf(hint)+1)%free.length];
+ const[x,y]=board.arrows[hint].cells.at(-1),z=cell*view.s,px=view.x+(x+.5)*z,py=view.y+(y+.5)*z;
+ if(px<20||py<20||px>W-20||py>H-20){view.x+=W/2-px;view.y+=H/2-py}
+ draw();
+};
+/* slice of the arrow's track (body then straight exit ray) between distances a and b */
+function track(a,from,to){
+ const pts=a.cells.map(([x,y])=>[x+.5,y+.5]),[hx,hy]=pts.at(-1);
+ pts.push([hx+a.dir[0]*200,hy+a.dir[1]*200]);
+ const out=[];let done=0;
+ for(let k=0;k<pts.length-1&&done<=to;k++){
+  const[p,q]=[pts[k],pts[k+1]],len=Math.hypot(q[0]-p[0],q[1]-p[1]);
+  const at=t=>[p[0]+(q[0]-p[0])*t/len,p[1]+(q[1]-p[1])*t/len];
+  if(done+len>=from){if(!out.length)out.push(at(Math.max(0,from-done)));out.push(at(Math.min(len,to-done)))}
+  done+=len;
+ }
+ return out;
+}
+function draw(){
+ if(!board)return;
+ const d=devicePixelRatio||1,css=getComputedStyle(document.documentElement),col=n=>css.getPropertyValue(n).trim();
+ const isDark=document.documentElement.dataset.theme==='dark';
+ ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,W,H);
+ ctx.translate(view.x,view.y);const z=cell*view.s;ctx.scale(z,z);
+ ctx.lineCap=ctx.lineJoin='round';ctx.lineWidth=0.18;
+ const now=performance.now();
+ board.arrows.forEach((a,i)=>{
+  const an=anims.get(i);
+  if(gone.has(i)&&!an)return;
+  let off=0,color=isDark?`hsl(${i*137.5%360} 90% 68%)`:col('--ink');
+  if(an){const t=now-an.t0;
+   if(an.out)off=t*t/6000+t/60;
+   else{off=Math.sin(Math.min(1,t/300)*Math.PI)*an.room;color=col('--bad')}}
+  if(i===hint){color=col('--hint');ctx.lineWidth=0.34}
+  const len=a.cells.length-1,pts=track(a,off,off+len);
+  ctx.strokeStyle=ctx.fillStyle=color;ctx.beginPath();pts.forEach((p,k)=>k?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke();
+  const[x,y]=pts.at(-1),[dx,dy]=a.dir;
+  ctx.beginPath();ctx.moveTo(x+dx*.42,y+dy*.42);ctx.lineTo(x-dx*.05-dy*.3,y-dy*.05+dx*.3);ctx.lineTo(x-dx*.05+dy*.3,y-dy*.05-dx*.3);ctx.fill();
+  ctx.lineWidth=0.18;
+ });
+}
+let running=false;
+function animate(){
+ const now=performance.now();
+ for(const[i,an]of anims)if(now-an.t0>(an.out?900:320))anims.delete(i);
+ draw();
+ if(anims.size)requestAnimationFrame(animate);else running=false;
+}
+function start(){if(!running){running=true;requestAnimationFrame(animate)}}
+function tap(px,py){
+ if(over.style.display==='flex')return;
+ const z=cell*view.s,gx=(px-view.x)/z,gy=(py-view.y)/z;
+ let best=-1,bd=Math.max(0.7,14/z);
+ board.arrows.forEach((a,i)=>{if(gone.has(i))return;
+  for(let k=1;k<a.cells.length;k++){const[x1,y1]=a.cells[k-1],[x2,y2]=a.cells[k];
+   const nx=Math.max(Math.min(x1,x2),Math.min(Math.max(x1,x2),gx-.5)),ny=Math.max(Math.min(y1,y2),Math.min(Math.max(y1,y2),gy-.5));
+   const dist=Math.hypot(gx-.5-nx,gy-.5-ny);if(dist<bd){bd=dist;best=i}}});
+ if(best<0||anims.has(best))return;
+ const b=Engine.blocker(board,best,gone);
+ if(b<0){gone.add(best);anims.set(best,{out:true,t0:performance.now()});if(hint===best)hint=-1}
+ else{const ray=Engine.ray(board,board.arrows[best]);let room=0;
+  const hit=new Set(board.arrows[b].cells.map(c=>c+''));while(room<ray.length&&!hit.has(ray[room]+''))room++;
+  hearts--;anims.set(best,{out:false,t0:performance.now(),room:room+.4})}
+ start();status();save();
+}
+/* one finger taps or drags, two fingers zoom */
+const pts=new Map();let moved=0,multi=false;
+const pos=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+cv.addEventListener('pointerdown',e=>{try{cv.setPointerCapture(e.pointerId)}catch(_){}
+ if(!pts.size){moved=0;multi=false}else multi=true;pts.set(e.pointerId,pos(e))});
+cv.addEventListener('pointermove',e=>{
+ if(!pts.has(e.pointerId))return;
+ const before=[...pts.values()],old=pts.get(e.pointerId),p=pos(e);pts.set(e.pointerId,p);
+ const after=[...pts.values()];
+ moved+=Math.hypot(p[0]-old[0],p[1]-old[1]);
+ if(pts.size===1){if(moved>8){view.x+=p[0]-old[0];view.y+=p[1]-old[1];draw()}}
+ else{const mid=a=>[(a[0][0]+a[1][0])/2,(a[0][1]+a[1][1])/2],span=a=>Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1])||1;
+  const m0=mid(before),m1=mid(after),s=Math.max(0.8,Math.min(6,view.s*span(after)/span(before))),k=s/view.s;
+  view={s,x:m1[0]-(m0[0]-view.x)*k,y:m1[1]-(m0[1]-view.y)*k};draw()}
+});
+cv.addEventListener('pointerup',e=>{const single=pts.size===1&&!multi&&moved<=8;pts.delete(e.pointerId);if(single)tap(...pos(e))});
+cv.addEventListener('pointercancel',e=>pts.delete(e.pointerId));
+addEventListener('gesturestart',e=>e.preventDefault());
+load(true);applyTheme();
+if('serviceWorker'in navigator){
+ navigator.serviceWorker.register('sw.js').catch(()=>{});
+ navigator.serviceWorker.ready.then(()=>{$('offline').textContent='\u2713 Ready offline'});
+}
+</script>
+</body>
+</html>
