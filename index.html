@@ -50,9 +50,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 const $=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d'),over=$('over');
 const store={get(){try{return JSON.parse(localStorage.getItem('arrowout'))||{}}catch(e){return{}}},set(v){try{localStorage.setItem('arrowout',JSON.stringify(v))}catch(e){}}};
 const saved=store.get();
-let level=saved.level||1,best=Math.max(saved.best||1,level),theme=saved.theme||'auto',board,gone,hearts,hint=-1,anims=new Map(),view={s:1,x:0,y:0},W=0,H=0,cell=20;
+let level=saved.level||1,best=Math.max(saved.best||1,level),theme=saved.theme||'auto',board,gone,hearts,hint=-1,anims=new Map(),red=new Set(),view={s:1,x:0,y:0},W=0,H=0,cell=20;
 const dark=matchMedia('(prefers-color-scheme: dark)');
-function save(){best=Math.max(best,level);store.set({level,best,theme,gone:[...gone],hearts,gen:Engine.VERSION})}
+function save(){best=Math.max(best,level);store.set({level,best,theme,gone:[...gone],red:[...red],hearts,gen:Engine.VERSION})}
 function applyTheme(){document.documentElement.dataset.theme=theme==='auto'?(dark.matches?'dark':'light'):theme;
  $('theme').textContent={auto:'Auto',light:'Light',dark:'Dark'}[theme];draw()}
 $('theme').onclick=()=>{theme={auto:'light',light:'dark',dark:'auto'}[theme];applyTheme();save()};
@@ -60,7 +60,7 @@ dark.addEventListener('change',applyTheme);
 function load(restore){
  board=Engine.generate(level);
  restore=restore&&saved.gen===Engine.VERSION;
- gone=new Set(restore&&saved.gone||[]);hearts=restore&&saved.hearts!==undefined?saved.hearts:3;
+ gone=new Set(restore&&saved.gone||[]);red=new Set(restore&&saved.red||[]);hearts=restore&&saved.hearts!==undefined?saved.hearts:3;
  hint=-1;anims.clear();over.style.display='none';$('title').textContent='Level '+level+' \u25BE';
  fit();status();save();
 }
@@ -119,7 +119,8 @@ function draw(){
  board.arrows.forEach((a,i)=>{
   const an=anims.get(i);
   if(gone.has(i)&&!an)return;
-  let off=0,color=isDark?`hsl(${i*137.5%360} 90% 68%)`:col('--ink');
+  let off=0,color=isDark?`hsl(${75+i*137.5%220} 90% 68%)` /* no reds or pinks, so blocked arrows stand out */:col('--ink');
+  if(red.has(i)&&!gone.has(i)){color=col('--bad');ctx.lineWidth=0.26}
   if(an){const t=now-an.t0;
    if(an.out)off=t*t/6000+t/60;
    else{off=Math.sin(Math.min(1,t/300)*Math.PI)*an.room;color=col('--bad')}}
@@ -149,10 +150,10 @@ function tap(px,py){
    const dist=Math.hypot(gx-.5-nx,gy-.5-ny);if(dist<bd){bd=dist;best=i}}});
  if(best<0||anims.has(best))return;
  const b=Engine.blocker(board,best,gone);
- if(b<0){gone.add(best);anims.set(best,{out:true,t0:performance.now()});if(hint===best)hint=-1}
+ if(b<0){gone.add(best);red.delete(best);anims.set(best,{out:true,t0:performance.now()});if(hint===best)hint=-1}
  else{const ray=Engine.ray(board,board.arrows[best]);let room=0;
   const hit=new Set(board.arrows[b].cells.map(c=>c+''));while(room<ray.length&&!hit.has(ray[room]+''))room++;
-  hearts--;anims.set(best,{out:false,t0:performance.now(),room:room+.4})}
+  hearts--;red.add(best);anims.set(best,{out:false,t0:performance.now(),room:room+.4})}
  start();status();save();
 }
 /* one finger taps or drags, two fingers zoom */
