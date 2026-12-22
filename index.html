@@ -18,6 +18,12 @@ body{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-
 header,footer{display:flex;align-items:center;justify-content:space-between;padding:10px 16px}
 button{font:inherit;font-size:16px;font-weight:600;color:var(--ink);background:var(--btn);border:0;border-radius:24px;min-width:48px;height:48px;padding:0 18px;box-shadow:0 1px 4px #0002}
 h1{font-size:24px;text-align:center}
+#title{background:none;box-shadow:none;font-size:24px;font-weight:700;padding:0 8px}
+#levels{position:absolute;inset:0;z-index:2;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--bg);padding:16px}
+#levels .row{display:flex;gap:10px;align-items:center}
+#levels .tier{width:240px;display:flex;justify-content:space-between;align-items:center}
+#levels input{font:inherit;font-size:24px;font-weight:700;width:110px;height:48px;text-align:center;border:0;border-radius:14px;background:var(--btn);color:var(--ink);-webkit-user-select:text;user-select:text}
+#levels small{color:var(--soft);font-weight:400}
 #hearts{font-size:24px;color:var(--bad);text-align:center;letter-spacing:8px}
 main{flex:1;position:relative;min-height:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
@@ -27,26 +33,35 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 </style>
 </head>
 <body>
-<header><button id="theme" aria-label="Color scheme">Auto</button><h1 id="title">Level 1</h1><button id="reset" aria-label="Reset level">Reset</button></header>
+<header><button id="theme" aria-label="Color scheme">Auto</button><button id="title" aria-label="Choose level">Level 1</button><button id="reset" aria-label="Reset level">Reset</button></header>
 <div id="hearts"></div>
-<main><canvas id="c"></canvas><div id="over"><h1 id="msg"></h1><button id="go"></button></div></main>
+<main><canvas id="c"></canvas><div id="over"><h1 id="msg"></h1><button id="go"></button></div>
+<div id="levels"><h1>Choose level</h1>
+<button class="tier" data-level="1">Easy<small>Level 1</small></button>
+<button class="tier" data-level="30">Medium<small>Level 30</small></button>
+<button class="tier" data-level="90">Hard<small>Level 90</small></button>
+<button class="tier" data-level="200">Expert<small>Level 200</small></button>
+<div class="row"><button id="minus">-10</button><input id="num" type="number" inputmode="numeric" min="1" max="9999" aria-label="Level number"><button id="plus">+10</button></div>
+<div class="row"><button id="cancel">Cancel</button><button id="pick">Play</button></div>
+<small id="best"></small></div></main>
 <footer><button id="fit">Fit</button><div id="offline"></div><button id="hint">Hint</button></footer>
 <script src="engine.js"></script>
 <script>
 const $=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d'),over=$('over');
 const store={get(){try{return JSON.parse(localStorage.getItem('arrowout'))||{}}catch(e){return{}}},set(v){try{localStorage.setItem('arrowout',JSON.stringify(v))}catch(e){}}};
 const saved=store.get();
-let level=saved.level||1,theme=saved.theme||'auto',board,gone,hearts,hint=-1,anims=new Map(),view={s:1,x:0,y:0},W=0,H=0,cell=20;
+let level=saved.level||1,best=Math.max(saved.best||1,level),theme=saved.theme||'auto',board,gone,hearts,hint=-1,anims=new Map(),view={s:1,x:0,y:0},W=0,H=0,cell=20;
 const dark=matchMedia('(prefers-color-scheme: dark)');
-function save(){store.set({level,theme,gone:[...gone],hearts})}
+function save(){best=Math.max(best,level);store.set({level,best,theme,gone:[...gone],hearts,gen:Engine.VERSION})}
 function applyTheme(){document.documentElement.dataset.theme=theme==='auto'?(dark.matches?'dark':'light'):theme;
  $('theme').textContent={auto:'Auto',light:'Light',dark:'Dark'}[theme];draw()}
 $('theme').onclick=()=>{theme={auto:'light',light:'dark',dark:'auto'}[theme];applyTheme();save()};
 dark.addEventListener('change',applyTheme);
 function load(restore){
  board=Engine.generate(level);
+ restore=restore&&saved.gen===Engine.VERSION;
  gone=new Set(restore&&saved.gone||[]);hearts=restore&&saved.hearts!==undefined?saved.hearts:3;
- hint=-1;anims.clear();over.style.display='none';$('title').textContent='Level '+level;
+ hint=-1;anims.clear();over.style.display='none';$('title').textContent='Level '+level+' \u25BE';
  fit();status();save();
 }
 function status(){
@@ -57,6 +72,14 @@ function status(){
 function show(msg,label){$('msg').textContent=msg;$('go').textContent=label;over.style.display='flex'}
 $('go').onclick=()=>{if(hearts)level++;load()};
 $('reset').onclick=()=>load();
+const clamp=n=>Math.max(1,Math.min(9999,Math.round(+n)||1));
+const choose=n=>{$('levels').style.display='none';n=clamp(n);if(n!==level){level=n;load()}};
+$('title').onclick=()=>{$('num').value=level;$('best').textContent='Highest level opened: '+best;$('levels').style.display='flex'};
+document.querySelectorAll('.tier').forEach(t=>t.onclick=()=>choose(t.dataset.level));
+$('minus').onclick=()=>$('num').value=clamp(+$('num').value-10);
+$('plus').onclick=()=>$('num').value=clamp(+$('num').value+10);
+$('pick').onclick=()=>choose($('num').value);
+$('cancel').onclick=()=>$('levels').style.display='none';
 function fit(){
  const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;
  const margin=24; /* keeps the board clear of the screen edges */

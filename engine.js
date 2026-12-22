@@ -15,8 +15,8 @@ const SHAPES={
 };
 const NAMES=Object.keys(SHAPES);
 function settings(level){
- const w=Math.min(30,Math.floor(5+1.5*Math.sqrt(level)));
- return{w,h:Math.round(w*1.3),maxLen:Math.min(14,4+Math.floor(Math.sqrt(level)*0.6)),
+ const w=Math.min(36,Math.floor(5+2.7*Math.sqrt(level)));
+ return{w,h:Math.round(w*1.2),maxLen:Math.min(14,4+Math.floor(Math.sqrt(level)*0.7)),
   shape:level<4?'square':NAMES[(level-4)%NAMES.length]};
 }
 function ray(b,a){const out=[];let[x,y]=a.cells[a.cells.length-1];const[dx,dy]=a.dir;
@@ -75,6 +75,7 @@ function owners(b){if(!b._own){const m=new Map();b.arrows.forEach((a,i)=>a.cells
 function blocker(b,i,gone){const m=owners(b);
  for(const[x,y]of ray(b,b.arrows[i])){const o=m.get(y*b.w+x);if(o!==undefined&&!gone.has(o))return o}return -1}
 function canExit(b,i,gone){return blocker(b,i,gone)<0}
-const api={generate,settings,canExit,blocker,ray};
+const VERSION=2; /* bump when boards change, so half-cleared saves are not misapplied */
+const api={VERSION,generate,settings,canExit,blocker,ray};
 if(typeof module!=='undefined')module.exports=api;else root.Engine=api;
 })(this);
