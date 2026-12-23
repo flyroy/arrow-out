@@ -103,14 +103,25 @@ function mix(b){
  const touch=b.arrows.map((a,i)=>{const out=[];for(const[x,y]of a.cells)for(const[dx,dy]of DIRS){
   if(x+dx<0||x+dx>=b.w)continue;const j=at.get((y+dy)*b.w+x+dx);if(j!==undefined&&j!==i)out.push(j)}return out});
  const same=(i,d)=>touch[i].reduce((n,j)=>n+(b.arrows[j].dir[0]===d[0]&&b.arrows[j].dir[1]===d[1]?1:0),0);
- for(let pass=0,changed=true;changed&&pass<6;pass++){changed=false;
-  b.arrows.forEach((a,i)=>{const[p,q]=a.cells,dir=[p[0]-q[0],p[1]-q[1]];
-   if(same(i,dir)>=same(i,a.dir))return;
+ for(let pass=0,changed=true;changed&&pass<8;pass++){changed=false;
+  [...b.arrows.keys()].sort((i,j)=>pass%2?i-j:j-i).forEach(i=>{const a=b.arrows[i],[p,q]=a.cells,dir=[p[0]-q[0],p[1]-q[1]];
+   const d=same(i,dir)-same(i,a.dir);if(d>0||(d===0&&(pass>2||!same(i,dir))))return;
    const turned={cells:a.cells.slice().reverse(),dir};
    const own=new Set(a.cells.map(([x,y])=>y*b.w+x));
    if(ray(b,turned).some(([x,y])=>own.has(y*b.w+x)))return;
    b.arrows[i]=turned;if(solvable(b))changed=true;else b.arrows[i]=a});
  }
+ /* then break up whatever one-way patch is still the biggest */
+ const biggest=()=>{const seen=new Set();let top=[],size=0;b.arrows.forEach((_,i)=>{if(seen.has(i))return;const q=[i];seen.add(i);let n=0;
+  for(let k=0;k<q.length;k++){const a=b.arrows[q[k]];n+=a.cells.length;for(const j of touch[q[k]]){const o=b.arrows[j].dir;
+   if(!seen.has(j)&&o[0]===a.dir[0]&&o[1]===a.dir[1]){seen.add(j);q.push(j)}}}
+  if(n>size){size=n;top=q}});return{top,size}};
+ const cells=b.arrows.reduce((n,a)=>n+a.cells.length,0);
+ for(let again=true;again;){again=false;const now=biggest();if(now.size<cells*0.18)break;
+  for(const i of now.top){const a=b.arrows[i],[p,q]=a.cells,turned={cells:a.cells.slice().reverse(),dir:[p[0]-q[0],p[1]-q[1]]};
+   const own=new Set(a.cells.map(([x,y])=>y*b.w+x));
+   if(same(i,turned.dir)>same(i,a.dir)+1||ray(b,turned).some(([x,y])=>own.has(y*b.w+x)))continue;
+   b.arrows[i]=turned;if(biggest().size<now.size&&solvable(b)){again=true;break}b.arrows[i]=a}}
  return b;
 }
 /* grow tails into the remaining gaps, keeping only growth that leaves the board solvable */
@@ -124,21 +135,68 @@ function fill(b){
     if(solvable(c)){used.add(k);again=true;break}a.cells.shift()}})}
  return{...b};
 }
-/* try a few layouts and keep the most tangled one */
+/* Fill the gaps left over with short arrows, bent where there is room. A lone empty cell borrows the
+   tail cell of a neighbouring arrow. Every addition must leave the board solvable. */
+function plug(src){
+ const b={...src,arrows:src.arrows.map(a=>({cells:a.cells.slice(),dir:a.dir}))};
+ const at=new Map();b.arrows.forEach((a,i)=>a.cells.forEach(([x,y])=>at.set(y*b.w+x,i)));
+ const inside=(x,y)=>x>=0&&y>=0&&x<b.w&&y<b.h&&b.mask[y][x];
+ const empty=(x,y)=>inside(x,y)&&!at.has(y*b.w+x);
+ const alike=a=>a.cells.reduce((n,[x,y])=>n+DIRS.filter(([dx,dy])=>{const j=inside(x+dx,y+dy)?at.get((y+dy)*b.w+x+dx):undefined;
+  return j!==undefined&&b.arrows[j].dir[0]===a.dir[0]&&b.arrows[j].dir[1]===a.dir[1]}).length,0);
+ const arrow=cells=>{const[p,q]=cells.slice(-2),a={cells,dir:[q[0]-p[0],q[1]-p[1]]},own=new Set(cells.map(([x,y])=>y*b.w+x));
+  return ray(b,a).some(([x,y])=>own.has(y*b.w+x))?null:a};
+ /* add the first workable choice, least like its neighbours first; donor gives up its tail cell */
+ function place(paths,donor){
+  const list=paths.flatMap(p=>[arrow(p),arrow(p.slice().reverse())]).filter(Boolean).map(a=>({a,n:alike(a)})).sort((p,q)=>p.n-q.n);
+  const tail=donor===undefined?null:b.arrows[donor].cells.shift();
+  for(const{a}of list){b.arrows.push(a);if(solvable({...b})){a.cells.forEach(([x,y])=>at.set(y*b.w+x,b.arrows.length-1));return true}b.arrows.pop()}
+  if(tail)b.arrows[donor].cells.unshift(tail);
+  return false;
+ }
+ const near=([x,y])=>DIRS.map(([dx,dy])=>[x+dx,y+dy]);
+ for(const size of[3,2])for(let y=0;y<b.h;y++)for(let x=0;x<b.w;x++){if(!empty(x,y))continue;
+  let paths=[[[x,y]]];
+  for(let n=1;n<size;n++)paths=paths.flatMap(p=>near(p[p.length-1]).filter(([i,j])=>empty(i,j)&&!p.some(c=>c[0]===i&&c[1]===j)).map(c=>p.concat([c])));
+  if(size===3){const bent=paths.filter(p=>p[0][0]!==p[2][0]&&p[0][1]!==p[2][1]);if(bent.length&&place(bent))continue}
+  place(paths);
+ }
+ for(let y=0;y<b.h;y++)for(let x=0;x<b.w;x++){if(!empty(x,y))continue;
+  for(const[i,j]of near([x,y])){const o=inside(i,j)?at.get(j*b.w+i):undefined;if(o===undefined)continue;
+   const c=b.arrows[o].cells;if(c.length<3||c[0][0]!==i||c[0][1]!==j)continue;
+   if(place([[[x,y],[i,j]]],o))break}
+ }
+ return b;
+}
+/* try a few layouts, most tangled first, and finish them until one has no large one-way patch */
 function generate(level){
- let best,bestScore=Infinity;
- const tries=level<10?1:4;
- for(let i=0;i<tries;i++){const b=build(level,i),none=new Set();
-  const openShare=b.arrows.filter((_,k)=>canExit(b,k,none)).length/b.arrows.length;
-  if(openShare<bestScore){best=b;bestScore=openShare}}
- return fill(mix(join(best)));
+ const tries=level<10?1:4,layouts=[],none=new Set();
+ for(let i=0;i<tries;i++){const b=build(level,i);
+  layouts.push({b,open:b.arrows.filter((_,k)=>canExit(b,k,none)).length/b.arrows.length})}
+ layouts.sort((p,q)=>p.open-q.open);
+ let best,low=Infinity;
+ for(const{b}of layouts.slice(0,3)){const done=mix(fill(plug(mix(join(b))))),share=patchShare(done);
+  if(share<low){best=done;low=share}
+  if(low<0.2)break}
+ return best;
+}
+/* share of the board covered by the biggest group of touching arrows that point the same way */
+function patchShare(b){
+ const at=new Map();b.arrows.forEach((a,i)=>a.cells.forEach(([x,y])=>at.set(x+','+y,i)));
+ const seen=new Set();let top=0;
+ b.arrows.forEach((_,i)=>{if(seen.has(i))return;const q=[i];seen.add(i);let n=0;
+  for(let k=0;k<q.length;k++){const a=b.arrows[q[k]];n+=a.cells.length;
+   for(const[x,y]of a.cells)for(const[dx,dy]of DIRS){const j=at.get((x+dx)+','+(y+dy));
+    if(j!==undefined&&!seen.has(j)&&b.arrows[j].dir[0]===a.dir[0]&&b.arrows[j].dir[1]===a.dir[1]){seen.add(j);q.push(j)}}}
+  top=Math.max(top,n)});
+ return top/at.size;
 }
 function owners(b){if(!b._own){const m=new Map();b.arrows.forEach((a,i)=>a.cells.forEach(([x,y])=>m.set(y*b.w+x,i)));
  Object.defineProperty(b,'_own',{value:m})}return b._own}
 function blocker(b,i,gone){const m=owners(b);
  for(const[x,y]of ray(b,b.arrows[i])){const o=m.get(y*b.w+x);if(o!==undefined&&!gone.has(o))return o}return -1}
 function canExit(b,i,gone){return blocker(b,i,gone)<0}
-const VERSION=4; /* bump when boards change, so half-cleared saves are not misapplied */
+const VERSION=5; /* bump when boards change, so half-cleared saves are not misapplied */
 const api={VERSION,generate,settings,canExit,blocker,ray};
 if(typeof module!=='undefined')module.exports=api;else root.Engine=api;
 })(this);
