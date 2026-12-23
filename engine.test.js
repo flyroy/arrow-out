@@ -18,3 +18,10 @@ const bends=a=>a.cells.slice(2).filter((c,k)=>(c[0]-a.cells[k+1][0])!==(a.cells[
 test('hard levels are mostly winding arrows, few straight ones',()=>{for(const n of [90,200,403,700]){const b=E.generate(n);
  const straight=b.arrows.filter(a=>!bends(a)).length/b.arrows.length,avg=b.arrows.reduce((s,a)=>s+bends(a),0)/b.arrows.length;
  assert(straight<0.12,n+' straight '+straight.toFixed(2));assert(avg>=3,n+' bends '+avg.toFixed(1));}});
+test('neighbouring arrows point different ways, no big one-way patches',()=>{const D=[[1,0],[-1,0],[0,1],[0,-1]];
+ for(const n of [30,90,200,205,403,700]){const b=E.generate(n),own=new Map();b.arrows.forEach((a,i)=>a.cells.forEach(([x,y])=>own.set(x+','+y,i)));
+  let same=0,tot=0;const near=b.arrows.map(()=>[]);
+  for(const [k,i] of own){const[x,y]=k.split(',').map(Number);for(const[dx,dy]of[D[0],D[2]]){const j=own.get((x+dx)+','+(y+dy));if(j===undefined||j===i)continue;tot++;
+   if(''+b.arrows[i].dir===''+b.arrows[j].dir){same++;near[i].push(j);near[j].push(i)}}}
+  const seen=new Set();let patch=0;b.arrows.forEach((_,i)=>{if(seen.has(i))return;const q=[i];seen.add(i);let c=0;while(q.length){const k=q.pop();c+=b.arrows[k].cells.length;for(const j of near[k])if(!seen.has(j)){seen.add(j);q.push(j)}}patch=Math.max(patch,c)});
+  assert(same/tot<0.33,n+' same-way '+(same/tot).toFixed(2));assert(patch/own.size<0.25,n+' patch '+(patch/own.size).toFixed(2));}});

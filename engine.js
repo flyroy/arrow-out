@@ -60,7 +60,9 @@ function build(level,salt){
   for(let t=0;t<14;t++){
    const c=cand[Math.floor(r()*r()*Math.min(cand.length,40))];
    const g=grow(c,4+Math.floor(r()*(s.maxLen-3)));
-   const score=(g.bends?0:-12)+g.bends*1.2+g.path.length*0.2+c.score*0.45;
+   let alike=0;for(const[x,y]of g.path)for(const[dx,dy]of DIRS){if(x+dx<0||x+dx>=w)continue;const o=own[(y+dy)*w+x+dx];
+    if(o>=0&&b.arrows[o].dir[0]===c.d[0]&&b.arrows[o].dir[1]===c.d[1])alike++}
+   const score=(g.bends?0:-12)+g.bends*1.2+g.path.length*0.2+c.score*0.45-alike/g.path.length*4;
    if(!pick||score>pick.score)pick={c,path:g.path,score};
   }
   const id=b.arrows.length,path=pick.path.reverse();
@@ -71,10 +73,56 @@ function build(level,salt){
  const rays=b.arrows.map(a=>new Set(ray(b,a).map(([x,y])=>y*w+x)));
  for(let again=true;again;){again=false;
   b.arrows.forEach((a,i)=>{const[x,y]=a.cells[0];
-   for(const[dx,dy]of DIRS){const nx=x+dx,ny=y+dy,k=ny*w+nx;
+   const[px,py]=a.cells[1],turns=(px===x?1:0); /* bend the tail where possible */
+   for(const[dx,dy]of[...DIRS].sort((p,q)=>Math.abs(q[1-turns])-Math.abs(p[1-turns]))){const nx=x+dx,ny=y+dy,k=ny*w+nx;
     if(!free(nx,ny)||rays.slice(i).some(s=>s.has(k)))continue;
     a.cells.unshift([nx,ny]);own[k]=i;again=true;break}})}
  return b;
+}
+/* Leftover spots become tiny straight stubs. Join each onto a neighbouring tail when the board stays solvable. */
+function solvable(b){const gone=new Set();for(let more=true;more;){more=false;
+ b.arrows.forEach((_,i)=>{if(!gone.has(i)&&canExit(b,i,gone)){gone.add(i);more=true}})}return gone.size===b.arrows.length}
+const straight=c=>c.every(p=>p[0]===c[0][0])||c.every(p=>p[1]===c[0][1]);
+function join(src){
+ const b={...src};
+ for(let i=b.arrows.length-1;i>=0;i--){const stub=b.arrows[i];if(stub.cells.length>3||!straight(stub.cells))continue;
+  search:for(const cells of[stub.cells,stub.cells.slice().reverse()])for(const host of b.arrows){
+   const[x,y]=host.cells[0],[ex,ey]=cells[cells.length-1];
+   if(host===stub||Math.abs(x-ex)+Math.abs(y-ey)!==1)continue;
+   const joined={cells:cells.concat(host.cells),dir:host.dir},own=new Set(joined.cells.map(([p,q])=>q*b.w+p));
+   if(ray(b,joined).some(([p,q])=>own.has(q*b.w+p)))continue;
+   const next={...b,arrows:b.arrows.filter(o=>o!==stub).map(o=>o===host?joined:o)};
+   if(solvable(next)){b.arrows=next.arrows;break search}}
+  }
+ return{...b}; /* drop the cached cell map, arrow numbers have changed */
+}
+/* Growth alone leaves whole patches pointing one way, which then peel off as one channel. Turn arrows
+   end for end wherever that mixes neighbours better, keeping only turns that leave the board solvable. */
+function mix(b){
+ const at=new Map();b.arrows.forEach((a,i)=>a.cells.forEach(([x,y])=>at.set(y*b.w+x,i)));
+ const touch=b.arrows.map((a,i)=>{const out=[];for(const[x,y]of a.cells)for(const[dx,dy]of DIRS){
+  if(x+dx<0||x+dx>=b.w)continue;const j=at.get((y+dy)*b.w+x+dx);if(j!==undefined&&j!==i)out.push(j)}return out});
+ const same=(i,d)=>touch[i].reduce((n,j)=>n+(b.arrows[j].dir[0]===d[0]&&b.arrows[j].dir[1]===d[1]?1:0),0);
+ for(let pass=0,changed=true;changed&&pass<6;pass++){changed=false;
+  b.arrows.forEach((a,i)=>{const[p,q]=a.cells,dir=[p[0]-q[0],p[1]-q[1]];
+   if(same(i,dir)>=same(i,a.dir))return;
+   const turned={cells:a.cells.slice().reverse(),dir};
+   const own=new Set(a.cells.map(([x,y])=>y*b.w+x));
+   if(ray(b,turned).some(([x,y])=>own.has(y*b.w+x)))return;
+   b.arrows[i]=turned;if(solvable(b))changed=true;else b.arrows[i]=a});
+ }
+ return b;
+}
+/* grow tails into the remaining gaps, keeping only growth that leaves the board solvable */
+function fill(b){
+ const used=new Set();b.arrows.forEach(a=>a.cells.forEach(([x,y])=>used.add(y*b.w+x)));
+ for(let again=true;again;){again=false;
+  b.arrows.forEach(a=>{const[x,y]=a.cells[0],turns=a.cells[1][0]===x?1:0;
+   for(const[dx,dy]of[...DIRS].sort((p,q)=>Math.abs(q[1-turns])-Math.abs(p[1-turns]))){const nx=x+dx,ny=y+dy,k=ny*b.w+nx;
+    if(nx<0||ny<0||nx>=b.w||ny>=b.h||!b.mask[ny][nx]||used.has(k)||ray(b,a).some(([p,q])=>q*b.w+p===k))continue;
+    a.cells.unshift([nx,ny]);delete b._own;const c={...b};
+    if(solvable(c)){used.add(k);again=true;break}a.cells.shift()}})}
+ return{...b};
 }
 /* try a few layouts and keep the most tangled one */
 function generate(level){
@@ -83,14 +131,14 @@ function generate(level){
  for(let i=0;i<tries;i++){const b=build(level,i),none=new Set();
   const openShare=b.arrows.filter((_,k)=>canExit(b,k,none)).length/b.arrows.length;
   if(openShare<bestScore){best=b;bestScore=openShare}}
- return best;
+ return fill(mix(join(best)));
 }
 function owners(b){if(!b._own){const m=new Map();b.arrows.forEach((a,i)=>a.cells.forEach(([x,y])=>m.set(y*b.w+x,i)));
  Object.defineProperty(b,'_own',{value:m})}return b._own}
 function blocker(b,i,gone){const m=owners(b);
  for(const[x,y]of ray(b,b.arrows[i])){const o=m.get(y*b.w+x);if(o!==undefined&&!gone.has(o))return o}return -1}
 function canExit(b,i,gone){return blocker(b,i,gone)<0}
-const VERSION=3; /* bump when boards change, so half-cleared saves are not misapplied */
+const VERSION=4; /* bump when boards change, so half-cleared saves are not misapplied */
 const api={VERSION,generate,settings,canExit,blocker,ray};
 if(typeof module!=='undefined')module.exports=api;else root.Engine=api;
 })(this);
