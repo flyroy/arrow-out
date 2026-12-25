@@ -116,22 +116,27 @@ function draw(){
  const isDark=document.documentElement.dataset.theme==='dark';
  ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,W,H);
  ctx.translate(view.x,view.y);const z=cell*view.s;ctx.scale(z,z);
- ctx.lineCap=ctx.lineJoin='round';ctx.lineWidth=0.18;
+ ctx.lineCap=ctx.lineJoin='round';
+ /* faint dots on the grid, so the paths are easier to follow */
+ ctx.fillStyle=col('--accent');ctx.globalAlpha=isDark?0.4:0.45;ctx.beginPath();
+ const on=(x,y)=>x>=0&&y>=0&&x<board.w&&y<board.h&&board.mask[y][x];
+ for(let y=1;y<board.h;y++)for(let x=1;x<board.w;x++)if(on(x,y)&&on(x-1,y)&&on(x,y-1)&&on(x-1,y-1)){ctx.moveTo(x,y);ctx.arc(x,y,0.08,0,Math.PI*2)}
+ ctx.fill();ctx.globalAlpha=1;ctx.lineWidth=0.13;
  const now=performance.now();
  board.arrows.forEach((a,i)=>{
   const an=anims.get(i);
   if(gone.has(i)&&!an)return;
   let off=0,color=isDark?`hsl(${75+i*137.5%220} 90% 68%)` /* no reds or pinks, so blocked arrows stand out */:col('--ink');
-  if(red.has(i)&&!gone.has(i)){color=col('--bad');ctx.lineWidth=0.26}
+  if(red.has(i)&&!gone.has(i)){color=col('--bad');ctx.lineWidth=0.2}
   if(an){const t=now-an.t0;
    if(an.out)off=t*t/6000+t/60;
    else{off=Math.sin(Math.min(1,t/300)*Math.PI)*an.room;color=col('--bad')}}
-  if(i===hint){color=col('--hint');ctx.lineWidth=0.34}
+  if(i===hint){color=col('--hint');ctx.lineWidth=0.28}
   const len=a.cells.length-1,pts=track(a,off,off+len);
   ctx.strokeStyle=ctx.fillStyle=color;ctx.beginPath();pts.forEach((p,k)=>k?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke();
   const[x,y]=pts.at(-1),[dx,dy]=a.dir;
-  ctx.beginPath();ctx.moveTo(x+dx*.42,y+dy*.42);ctx.lineTo(x-dx*.05-dy*.3,y-dy*.05+dx*.3);ctx.lineTo(x-dx*.05+dy*.3,y-dy*.05-dx*.3);ctx.fill();
-  ctx.lineWidth=0.18;
+  ctx.beginPath();ctx.moveTo(x+dx*.42,y+dy*.42);ctx.lineTo(x-dx*.05-dy*.27,y-dy*.05+dx*.27);ctx.lineTo(x-dx*.05+dy*.27,y-dy*.05-dx*.27);ctx.fill();
+  ctx.lineWidth=0.13;
  });
 }
 let running=false;
@@ -145,12 +150,17 @@ function start(){if(!running){running=true;requestAnimationFrame(animate)}}
 function tap(px,py){
  if(over.style.display==='flex')return;
  const z=cell*view.s,gx=(px-view.x)/z,gy=(py-view.y)/z;
- let best=-1,bd=Math.max(0.7,14/z);
- board.arrows.forEach((a,i)=>{if(gone.has(i))return;
+ const reach=Math.max(0.7,14/z),near=[];
+ board.arrows.forEach((a,i)=>{if(gone.has(i)||anims.has(i))return;let bd=reach;
   for(let k=1;k<a.cells.length;k++){const[x1,y1]=a.cells[k-1],[x2,y2]=a.cells[k];
    const nx=Math.max(Math.min(x1,x2),Math.min(Math.max(x1,x2),gx-.5)),ny=Math.max(Math.min(y1,y2),Math.min(Math.max(y1,y2),gy-.5));
-   const dist=Math.hypot(gx-.5-nx,gy-.5-ny);if(dist<bd){bd=dist;best=i}}});
- if(best<0||anims.has(best))return;
+   bd=Math.min(bd,Math.hypot(gx-.5-nx,gy-.5-ny))}
+  if(bd<reach)near.push({i,bd})});
+ if(!near.length)return;
+ near.sort((p,q)=>p.bd-q.bd);
+ /* a tap between two lines goes to the one that can leave, as long as it is nearly as close */
+ const open=near.find(n=>n.bd<=near[0].bd+0.45&&Engine.canExit(board,n.i,gone));
+ const best=(open||near[0]).i;
  const b=Engine.blocker(board,best,gone);
  if(b<0){gone.add(best);red.delete(best);anims.set(best,{out:true,t0:performance.now()});if(hint===best)hint=-1}
  else{const ray=Engine.ray(board,board.arrows[best]);let room=0;
